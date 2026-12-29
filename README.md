@@ -500,3 +500,172 @@ deny[msg] {
 12. Click **Save** — the save should be **blocked** with a policy violation message
 
 13. Revert the namespace back to the original value (e.g., `<your-username>-dev`) and click **Save** again — it should succeed
+
+
+# Lab 8 - Convert a Customer Pipeline to Harness
+
+### Summary: Convert a customer's existing CI/CD pipeline into a Harness pipeline with the same build, test, security, approval, and GitOps deployment behavior as the workshop pipeline
+
+### Outcome: A validated Harness pipeline that builds and publishes the customer's application and deploys it to a development environment, while retaining the original pipeline for comparison and rollback
+
+### Learning Objective(s):
+
+- Discover and map an existing pipeline before changing it
+
+- Recreate build, test, and artifact publishing steps using Harness CI
+
+- Migrate security scans, approvals, triggers, and deployment stages without losing existing controls
+
+- Validate the converted pipeline against the original before cutting over
+
+**Prerequisites**
+
+- Complete Labs 1, 3, and 4. Complete Labs 2 and 6 if the source pipeline includes security scans or governance controls
+- Access to an existing non-production customer pipeline and its execution history
+- Access to the customer source repository, build instructions, container registry, deployment manifests, and a development Kubernetes namespace
+- A Harness GitOps Agent that can access the development cluster
+- Approval from the pipeline owner before changing triggers or deploying to production
+
+**Steps**
+
+**Discover the Existing Pipeline**
+
+1. Select one customer pipeline that builds and deploys a single application. Use a development or other non-production pipeline for this lab; do not modify or disable the original pipeline
+
+2. Open a recent successful execution and record the current behavior in the following worksheet. Use the same source commit for the later comparison
+
+| Field | Customer value |
+| ----- | -------------- |
+| Source system | Jenkins / GitHub Actions / GitLab CI / Azure DevOps / other |
+| Repository, branch, and commit | |
+| Push, pull request, schedule, or manual triggers | |
+| Test commands and working directories | |
+| Build commands and working directories | |
+| Dockerfile and build context | |
+| Image repository and tagging convention | |
+| Security scans and quality gates | |
+| Deployment repository and manifest paths | |
+| Environments, approvals, and deployment order | |
+| Notifications and post-deployment checks | |
+
+3. Note the order of the source steps, dependencies between jobs, required caches, generated artifacts, and any steps that must run on a specific operating system or architecture. Preserve this behavior during the initial conversion; optimize the pipeline after it produces equivalent results
+
+**Map the Pipeline to Harness**
+
+4. Create a one-to-one mapping before building the replacement pipeline
+
+| Existing pipeline item | Harness equivalent |
+| ---------------------- | ------------------ |
+| Source checkout | Build stage codebase configuration |
+| Build or test job | Build stage with **Run** or **Test Intelligence** steps |
+| Credentials and tokens | Harness secrets referenced by connectors or steps |
+| Reusable jobs or shared pipelines | Harness templates |
+| Container build and publish | **Build and Push an image to Docker Registry** step |
+| Security scans and quality gates | Security scan steps or approved organization templates |
+| Manual approval | **Harness Approval** step or Approval stage |
+| Deployment job | **Deploy** stage with **GitOps** enabled |
+| GitOps reconciliation | **Fetch Linked Apps** and **GitOps Sync** steps |
+| Push, pull request, or schedule trigger | Harness pipeline trigger |
+| Pipeline policies | Harness governance policies and policy sets |
+
+**Prepare Repositories, Connectors, and Secrets**
+
+5. Import the customer repository into Harness Code or configure the appropriate Git connector. Verify that Harness can read the branch, Dockerfile, tests, and deployment files recorded in the worksheet
+
+6. Create or identify connectors for the customer container registry and GitOps repositories. Confirm that the GitOps Agent can reach the customer development cluster
+
+7. Recreate required credentials as Harness secrets using the same scope and least-privilege access as the source pipeline. Do not paste credentials into commands, pipeline variables, logs, or YAML
+
+**Create the Harness Build Pipeline**
+
+8. From **Pipelines**, click **+ Create a Pipeline** and enter the following values
+
+| Field | Value |
+| ----- | ----- |
+| Name | customer-pipeline-migration |
+| How do you want to setup your pipeline | Inline |
+
+9. Click **Start**, add a **Build** stage, and configure it as follows
+
+| Input | Value |
+| ----- | ----- |
+| Stage Name | Build and Test |
+| Clone Codebase | Enabled |
+| Repository Name | The customer repository |
+| Infrastructure | Cloud or the customer-supported build infrastructure |
+
+10. In **Execution**, recreate the source build and test commands in their original order and working directories. Add a **Run** step named **Run Unit Tests** for the customer test command, followed by either a **Run** step named **Compile Application** or the equivalent approved build template. For supported projects, Test Intelligence can replace the test step after the initial migration is validated
+
+11. Add a **Build and Push an image to Docker Registry** step after the tests and compilation succeed
+
+| Input | Value |
+| ----- | ----- |
+| Name | Build and Push Customer Image |
+| Registry Type | The customer registry type |
+| Docker Connector | The customer registry connector |
+| Docker Repository | The customer image repository |
+| Tags | `<+pipeline.sequenceId>` or the source pipeline's equivalent unique tag |
+| Dockerfile | Path to the customer Dockerfile |
+| Context | Path to the customer build context |
+
+12. Click **Save**, then run the pipeline against the branch and commit recorded in the worksheet. Confirm that the expected tests run and that the registry contains the new image with the expected tag before adding deployment stages
+
+**Recreate Security and Governance Controls**
+
+13. Add the customer's security scans at the same points in the workflow and preserve their original failure behavior. Use approved organization templates where available instead of creating a second version of an existing scanner configuration
+
+14. Recreate required approval steps, policies, and policy sets from the source pipeline. The converted pipeline must not bypass a scan, quality gate, approval, or policy that was required by the original
+
+**Configure the Customer GitOps Application**
+
+15. Repeat the GitOps configuration from Lab 3 using a new customer service and application rather than changing the workshop `frontend` service
+
+| Input | Value |
+| ----- | ----- |
+| Service Name | customer-frontend or the customer service name |
+| Deployment Type | Kubernetes |
+| GitOps Agent | An agent with access to the customer development cluster |
+| Release Repo Manifest | The customer release repository and environment configuration path |
+| Deployment Repo Manifest | The customer deployment repository and manifest or ApplicationSet path |
+| Artifact Repository Type | Docker Registry |
+| Docker Registry Connector | The customer registry connector |
+| Image Path | The customer image repository |
+| Tag | The unique tag configured in the build step |
+| Environment | The customer development environment |
+
+16. Add the development GitOps cluster to the selected environment. Verify that the application can read the customer manifests and reaches **Healthy** and **Synced** before connecting it to the new pipeline
+
+**Add the Development Deployment Stage**
+
+17. In `customer-pipeline-migration`, add a **Deploy** stage named **Deploy to Dev**, select **Kubernetes**, and enable **GitOps**. Select the customer service, development environment, and development GitOps clusters
+
+18. In the **Update Release Repo** step, open **Optional Configuration** and set the following variables
+
+| Input | Value |
+| ----- | ----- |
+| image_tag | `<+artifacts.primary.tag>` |
+| harness_service | `<+service.identifier>` |
+| environment | `<+environment.identifier>` |
+
+19. Preserve the source pipeline's approval behavior by adding a **Harness Approval** step at the equivalent point. Keep **Update Release Repo**, **Merge PR**, and **Fetch Linked Apps** in the GitOps flow, enable **Filter applications per configured service/env**, and add a **GitOps Sync** step after **Fetch Linked Apps**
+
+20. Click **Save** and run the pipeline using the same source commit used for the build validation. Inspect the release repository pull request before approving its merge, then confirm that the correct image tag is written and deployed
+
+**Validate Parity and Cut Over**
+
+21. Compare the Harness execution with the original pipeline execution. Every applicable item must pass before cutover
+
+- [ ] The same source commit was built
+- [ ] Equivalent tests ran and passed with the same required reports
+- [ ] The expected image repository and unique tag were produced
+- [ ] Required security scans, quality gates, and policies ran with equivalent results
+- [ ] No credentials appeared in pipeline variables, logs, or committed YAML
+- [ ] The release pull request contained only the expected manifest and image-tag changes
+- [ ] The GitOps application became **Healthy** and **Synced** with the new image
+- [ ] Application health checks and the customer's post-deployment checks passed
+
+22. Create Harness triggers that match the source push, pull request, schedule, or manual behavior. Keep deployment triggers disabled until parity has been reviewed, and prevent the old and new pipelines from deploying to the same environment concurrently
+
+23. After development parity is approved, repeat Lab 5 to add the customer production environment and deployment strategy. Retain the customer's production approval and rollback process; do not perform a production cutover without explicit owner approval
+
+24. For cutover, enable the approved Harness trigger first, verify one successful execution, and then disable the corresponding trigger in the source system. Monitor the deployment and application health. To roll back the migration, disable the new Harness trigger, re-enable the original trigger, and use the customer's established application rollback procedure
